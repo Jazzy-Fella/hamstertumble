@@ -28,9 +28,10 @@ html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-ac
 canvas{position:absolute;left:0;top:0;width:100%;display:block;touch-action:none}
 button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer;background:var(--acc);color:#fff}
 button:focus-visible{outline:3px solid #4aa3ff;outline-offset:2px}
-/* thumb buttons: two clusters in the bottom corners, clear of the notch and the home bar */
-#pad{--b:clamp(58px,19vmin,78px);--j:clamp(74px,24.5vmin,100px);position:fixed;inset:auto 0 0 0;display:none;justify-content:space-between;align-items:flex-end;pointer-events:none;
-  padding:0 max(14px,env(safe-area-inset-right)) max(18px,calc(env(safe-area-inset-bottom) + 6px)) max(14px,env(safe-area-inset-left))}
+/* thumb buttons: two clusters in the bottom corners, clear of the notch and the home bar.
+   In the full screen app they sit higher by the height of the notch area (--st), where thumbs rest comfortably */
+#pad{--sb:env(safe-area-inset-bottom);--st:env(safe-area-inset-top);--b:clamp(58px,19vmin,78px);--j:clamp(74px,24.5vmin,100px);position:fixed;inset:auto 0 0 0;display:none;justify-content:space-between;align-items:flex-end;pointer-events:none;
+  padding:0 max(14px,env(safe-area-inset-right)) max(18px,calc(var(--sb) + var(--st) + 6px)) max(14px,env(safe-area-inset-left))}
 .touch #pad{display:flex}
 #pad div{display:flex;gap:10px;align-items:flex-end}
 #pad button{width:var(--b);height:var(--b);padding:0;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:12px;line-height:1;color:#1d232b;background:linear-gradient(#fff,#d5d9de);box-shadow:0 0 0 3px #6f757b,0 5px 12px #0007;touch-action:none}
