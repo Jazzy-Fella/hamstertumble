@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Hamster">
+<meta name="theme-color" content="#2a2f36">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<title>Hamster Tumble Dryer</title>
+<meta name="claude:search" content="A physics toy where you control a ragdoll hamster tumbling inside a spinning tumble dryer, seen through the round door glass. Turn the hamster's body a full 360 degrees, charge jumps out of its back and curl into a spinning ball while the blades of the drum sweep round; land on its feet or flop. Seven 60 second levels get faster and add blades and tumbling socks. Similar to ragdoll party games and physics sandboxes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful appliance toy, the feel matters more than words
+   IDEA: the front of a grey commercial dryer (brushed panel, red LED, navy side panel, white door ring); the porthole is the whole game
+   PICTURE: steel drum with glowing interior, ragdoll hamster, laundry
+   COLOUR and TYPE: steel grey, aluminium, navy, chrome, red LED, hamster gold; Nunito
+   LAYOUT: canvas fills screen; on touch screens left and right sit under the left thumb, ball and jump under the right */
+:root{color-scheme:light dark;--card:light-dark(#ffffffee,#1d2126ee);--ink:light-dark(#1d232b,#e8ecf0);--mute:light-dark(#5b6673,#9aa6b2);--acc:#f2762e;--line:light-dark(#d9dee4,#363d46)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;background:#2a2f36;color:var(--ink);font:15px/1.4 Nunito,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer;background:var(--acc);color:#fff}
+button:focus-visible{outline:3px solid #4aa3ff;outline-offset:2px}
+/* thumb buttons: two clusters in the bottom corners, clear of the notch and the home bar */
+#pad{--b:clamp(58px,19vmin,78px);--j:clamp(74px,24.5vmin,100px);position:fixed;inset:auto 0 0 0;display:none;justify-content:space-between;align-items:flex-end;pointer-events:none;
+  padding:0 max(14px,env(safe-area-inset-right)) max(18px,calc(env(safe-area-inset-bottom) + 6px)) max(14px,env(safe-area-inset-left))}
+.touch #pad{display:flex}
+#pad div{display:flex;gap:10px;align-items:flex-end}
+#pad button{width:var(--b);height:var(--b);padding:0;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:12px;line-height:1;color:#1d232b;background:linear-gradient(#fff,#d5d9de);box-shadow:0 0 0 3px #6f757b,0 5px 12px #0007;touch-action:none}
+#pad button.j{width:var(--j);height:var(--j);font-size:14px;color:#fff;background:linear-gradient(#ff9250,#e2601b);box-shadow:0 0 0 3px #8d3b0e,0 5px 12px #0007}
+#pad button.on{transform:translateY(2px) scale(.95);filter:brightness(.86);box-shadow:0 0 0 3px #4b5158,0 1px 3px #0009}
+#pad svg{width:42%;height:42%;fill:currentColor;display:block}
+#safe{position:fixed;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Hamster in a spinning tumble dryer"></canvas>
+<div id="live" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)"></div>
+<div id="safe"></div>
+<div id="pad">
+  <div><button data-k="left" aria-label="Left"><svg viewBox="0 0 24 24"><path d="M17 3v18L4 12z"/></svg></button><button data-k="right" aria-label="Right"><svg viewBox="0 0 24 24"><path d="M7 3v18l13-9z"/></svg></button></div>
+  <div><button data-k="ball" aria-label="Curl into a ball"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>Ball</button><button class="j" data-k="jump" aria-label="Jump, hold for higher"><svg viewBox="0 0 24 24"><path d="M12 2l10 11h-6v9H8v-9H2z"/></svg>Jump</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/planck@1.0.6/dist/planck.min.js"></script>
+<script>
+{
+const pl = planck, V = (x, y) => new pl.Vec2(x, y);
+const R = 3.2; // drum radius in metres (game scale)
+const HS = 0.6; // hamster size relative to the first prototype
+// how he moves: gravity, full jump speed, turns per second in the air, running speed and boost, ball spin, muscle strength.
+// rpm, paddles (blades) and socks are set by the level.
+const S = {rpm: 0, paddles: 0, socks: 0, grav: 10, jump: 7, turn: 1.3, run: 3.5, boost: 1.6, spin: 20, hold: 120, stiff: 0.35};
+// the game: seven levels of 60 seconds. Each one sets the drum speed, blades and socks.
+const LEVEL_SECS = 60;
+const LEVELS = [
+  {rpm: 10, paddles: 0, socks: 0, hint: 'Get used to the controls'},
+  {rpm: 10.5, paddles: 1, socks: 0, hint: 'One blade. Jump over it'},
+  {rpm: 11, paddles: 2, socks: 0, hint: 'Two blades'},
+  {rpm: 11.5, paddles: 3, socks: 0, hint: 'Three blades'},
+  {rpm: 12, paddles: 4, socks: 0, hint: 'Four blades'},
+  {rpm: 12.5, paddles: 4, socks: 1, hint: 'Four blades and a sock'},
+  {rpm: 13, paddles: 4, socks: 2, hint: 'Four blades and two socks'},
+];
+S.rpm = LEVELS[0].rpm;
+
+// ---------- world ----------
+const world = new pl.World({gravity: V(0, -S.grav)});
+let drum = null, drumW = 0;
+const paddleShapes = [], blades = [];
+let bladeOff = 0; // where the first blade sits on the drum; each level picks this so no blade appears on top of him
+function buildDrum() {
+  const ang = drum ? drum.getAngle() : 0, w = drum ? drum.getAngularVelocity() : 0;
+  if (drum) world.destroyBody(drum);
+  drum = world.createKinematicBody({angle: ang});
+  const vs = []; for (let i = 0; i < 72; i++) { const a = i / 72 * Math.PI * 2; vs.push(V(Math.cos(a) * R, Math.sin(a) * R)); }
+  drum.createFixture(new pl.Chain(vs, true), {friction: 0.9});
+  paddleShapes.length = 0; blades.length = 0;
+  for (let i = 0; i < S.paddles; i++) {
+    const a = bladeOff + i / S.paddles * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), tx = -s, ty = c;
+    const p = [[R + 0.05, 0.26], [R - 0.38, 0.12], [R - 0.38, -0.12], [R + 0.05, -0.26]].map(([r, t]) => V(c * r + tx * t, s * r + ty * t));
+    const bf = drum.createFixture(new pl.Polygon(p), {friction: 0.25}); // slippery, so he slides off rather than riding round
+    bf.paddle = true; bf.bladeA = a; blades.push(bf);
+    paddleShapes.push(p);
+  }
+  drum.setAngularVelocity(w);
+}
+buildDrum();
+
+// ---------- hamster ragdoll ----------
+let ham = null;
+// Built facing right (face 1) or left (face -1). Turning round rebuilds it mirrored in place,
+// keeping position, velocity and spin, so the head always leads the run.
+function makeHamster(x, y, face = 1, ang = 0, vel = null, w = 0) {
+  const dizzy = ham ? ham.dizzy : 0, charge = ham ? ham.charge : 0;
+  if (ham) ham.parts.forEach(b => world.destroyBody(b));
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const P = (lx, ly) => { lx *= HS * face; ly *= HS; return V(x + c * lx - s * ly, y + s * lx + c * ly); };
+  const mk = (lx, ly, shape, dens) => {
+    const b = world.createDynamicBody({position: P(lx, ly), angle: ang, bullet: true, angularDamping: 0.4});
+    b.createFixture(shape, {density: dens, friction: 0.7, restitution: 0.15, filterGroupIndex: -1}); b.ham = true;
+    if (vel) b.setLinearVelocity(V(vel.x, vel.y)); b.setAngularVelocity(w); return b;
+  };
+  const ell = []; for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; ell.push(V(Math.cos(a) * 0.42 * HS, Math.sin(a) * 0.27 * HS)); }
+  const torso = mk(0, 0, new pl.Polygon(ell), 1);
+  const head = mk(0.46, 0.08, new pl.Circle(0.23 * HS), 0.8);
+  const legs = [0.22, -0.2].map(lx => mk(lx, -0.3, new pl.Box(0.055 * HS, 0.11 * HS), 1.2));
+  const jt = (a, b, ax, ay, lim) => world.createJoint(new pl.RevoluteJoint({enableLimit: true, lowerAngle: -lim, upperAngle: lim, enableMotor: true, maxMotorTorque: 0.1}, a, b, P(ax, ay)));
+  const joints = [jt(torso, head, 0.32, 0.06, 1.3), jt(torso, legs[0], 0.22, -0.2, 1.2), jt(torso, legs[1], -0.2, -0.2, 1.2)];
+  ham = {torso, head, legs, joints, parts: [torso, head, ...legs], face, jumpCd: 0, air: 0, dizzy, blink: 0, charge, ball: null, walkT: 0, hold: ang, flipCd: 0, flop: ham ? ham.flop : 0, rise: ham ? ham.rise : 0, landed: ham ? ham.landed : true, feetAir: ham ? ham.feetAir : 0};
+}
+const setMask = (b, m) => { for (let f = b.getFixtureList(); f; f = f.getNext()) if (f !== ham.ball) f.setFilterData({groupIndex: -1, categoryBits: 1, maskBits: m}); };
+function setDensity(bodies, dens) { for (const b of bodies) { for (let f = b.getFixtureList(); f; f = f.getNext()) f.setDensity(dens); b.resetMassData(); } }
+function enterBall() {
+  const T = ham.torso;
+  ham.ball = T.createFixture(new pl.Circle(0.4 * HS), {density: 0.3, friction: 0.9, restitution: 0.3, filterGroupIndex: -1});
+  ham.parts.forEach(b => setMask(b, 0)); // only the round ball touches the world
+  // tucked-in head and legs become almost weightless so his weight sits in the middle of the ball;
+  // otherwise the lopsided weight flings the spinning ball off the floor like an unbalanced drum
+  setDensity([ham.head, ...ham.legs], 0.002);
+  T.setAngularDamping(0.02); T.setAngularVelocity(T.getAngularVelocity() * 1.8); // curl up, spin up
+}
+function exitBall() {
+  ham.torso.destroyFixture(ham.ball); ham.ball = null;
+  ham.parts.forEach(b => setMask(b, 0xffff)); ham.torso.setAngularDamping(0.4);
+  setDensity([ham.head], 0.8); setDensity(ham.legs, 1.2);
+}
+makeHamster(0, -R + 1.2, 1);
+
+// ---------- socks ----------
+// A sock is a chain of round segments linked centre to centre, so it drapes and bunches like cloth: a leg, a heel
+// and a foot. The heel is a stiff corner, so it always keeps its sock shape while the leg and foot flop about.
+// Much bigger than the hamster. Light, grippy, and it collides with him and the drum but never costs life.
+let socks = [];
+const SOCK_N = 13, SOCK_HEEL = 8, SOCK_R = 0.14;
+const SOCK_COLS = [{base: '#f4eee1', shade: '#b9ab93', trim: '#d9483b', line: '#6b5f50'}, {base: '#3d8f94', shade: '#1f5a60', trim: '#f3b64c', line: '#173f44'}];
+function spawnSocks() {
+  // socks already in the drum stay put; new ones drop in from the top, clear of the hamster
+  while (socks.length > S.socks) socks.pop().segs.forEach(b => world.destroyBody(b));
+  for (let i = socks.length; i < S.socks; i++) {
+    const gap = 0.16, m = i % 2 ? -1 : 1, y0 = 1 + i, segs = [], at = [];
+    for (let j = 0; j < SOCK_N; j++) { // laid out as a sock on its side: leg along, then the foot turning up at the heel
+      const leg = Math.min(j, SOCK_HEEL), foot = Math.max(0, j - SOCK_HEEL);
+      at.push(V(m * ((leg - SOCK_HEEL / 2) * gap - foot * gap * 0.26), y0 + foot * gap * 0.966));
+    }
+    const link = (a, b, hz) => world.createJoint(new pl.DistanceJoint({length: Math.hypot(at[a].x - at[b].x, at[a].y - at[b].y), frequencyHz: hz, dampingRatio: hz ? 0.6 : 0}, segs[a], segs[b], at[a], at[b]));
+    for (let j = 0; j < SOCK_N; j++) {
+      const b = world.createDynamicBody({position: at[j], linearDamping: 0.2, angularDamping: 0.8});
+      b.createFixture(new pl.Circle(SOCK_R), {density: 0.18, friction: 0.9, restitution: 0.05, filterGroupIndex: -2 - i});
+      segs.push(b);
+      if (j) link(j - 1, j, 0);                              // neighbours stay a fixed distance apart
+      if (j > 1) link(j - 2, j, j - 1 === SOCK_HEEL ? 0 : 9); // soft bend, except the rigid corner at the heel
+      if (j > 3) link(j - 4, j, 5);                           // longer, softer: keeps the shape from balling up
+    }
+    socks.push({segs, r: SOCK_R, side: m, col: SOCK_COLS[i % SOCK_COLS.length]});
+  }
+}
+spawnSocks();
+
+
+// ---------- input ----------
+const keys = {left: false, right: false, jump: false, ball: false};
+const KM = {ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'jump', ArrowUp: 'jump', KeyW: 'jump', ArrowDown: 'ball', KeyS: 'ball', ShiftLeft: 'ball', ShiftRight: 'ball'};
+addEventListener('blur', () => { touches.clear(); Object.keys(keys).forEach(k => keys[k] = false); showPresses(); });
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.code.startsWith('Arrow')) return;
+  if (KM[e.code]) { useKeyboard(); keys[KM[e.code]] = true; e.preventDefault(); initAudio(); if (!e.repeat) pressed(KM[e.code]); }
+  if (e.code === 'KeyM' && !e.repeat) muted = !muted;
+  const lv = /^Digit([1-9])$/.exec(e.code); if (lv && LEVELS[lv[1] - 1]) { initAudio(); newGame(lv[1] - 1); } // number keys jump to a level, for testing
+  if (e.code === 'KeyR') makeHamster(0, -R + 1.2, 1);
+});
+addEventListener('keyup', e => { if (KM[e.code]) keys[KM[e.code]] = false; });
+// Touch. Each finger presses the nearest button, with some slack round the edges so a thumb needn't be exact.
+// A thumb can slide between left and right without lifting; ball and jump stay with the finger that pressed them.
+const touches = new Map(), padButtons = [...document.querySelectorAll('#pad button')];
+// The buttons show everywhere (a mouse can click them too). On a computer they step aside once the keyboard is used.
+const phone = matchMedia('(pointer: coarse)').matches;
+let touchMode = true;
+document.body.classList.add('touch');
+function useKeyboard() { if (phone || !touchMode) return; touchMode = false; touches.clear(); showPresses(); document.body.classList.remove('touch'); resize(); }
+function buttonAt(x, y) {
+  let best = null, bd = 24; // up to 24px outside a button still counts
+  for (const b of padButtons) { const r = b.getBoundingClientRect(), d = Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2) - r.width / 2; if (d < bd) { bd = d; best = b.dataset.k; } }
+  return best;
+}
+function showPresses() { const held = new Set(touches.values()); padButtons.forEach(b => b.classList.toggle('on', held.has(b.dataset.k))); }
+function setTouch(id, k) {
+  const old = touches.get(id); if (old === k) return;
+  k ? touches.set(id, k) : touches.delete(id);
+  if (old && ![...touches.values()].includes(old)) keys[old] = false;
+  if (k) { keys[k] = true; pressed(k); }
+  showPresses();
+}
+addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' && !touchMode) { touchMode = true; document.body.classList.add('touch'); resize(); }
+  if (!touchMode) return;
+  initAudio();
+  const k = buttonAt(e.clientX, e.clientY);
+  if (k) setTouch(e.pointerId, k); else if (phase === 'ready') pressed('tap'); // a tap anywhere starts the game
+});
+addEventListener('pointermove', e => {
+  const old = touches.get(e.pointerId); if (old !== 'left' && old !== 'right') return;
+  const k = buttonAt(e.clientX, e.clientY); if (k === 'left' || k === 'right') setTouch(e.pointerId, k);
+});
+['pointerup', 'pointercancel'].forEach(ev => addEventListener(ev, e => { setTouch(e.pointerId, null); if (touchMode && ev === 'pointerup') initAudio(); })); // iPhones only allow sound once a finger lifts
+// no page scrolling, pinch zoom, double tap zoom or long press menu while playing
+['touchstart', 'touchmove', 'touchend', 'gesturestart', 'contextmenu', 'dblclick'].forEach(ev => document.addEventListener(ev, e => { if (touchMode && e.cancelable) e.preventDefault(); }, {passive: false}));
+// ---------- audio ----------
+let ac = null, muted = false, rumble = null;
+function initAudio() {
+  if (ac) { if (ac.state !== 'running' && !document.hidden) ac.resume(); return; }
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); rumble = makeRumble(ac); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
+// the dryer: a loop of deep noise with the top taken off, plus a quiet motor hum. Louder and a little higher as it speeds up.
+function makeRumble(ac) {
+  const n = ac.sampleRate * 4, buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0), fade = ac.sampleRate / 4;
+  let b = 0; for (let i = 0; i < n; i++) { b = b * 0.985 + (Math.random() * 2 - 1) * 0.12; d[i] = b; }
+  for (let i = 0; i < fade; i++) { const k = i / fade; d[i] = d[i] * k + d[n - fade + i] * (1 - k); } // blend the end into the start so the loop has no click
+  const src = ac.createBufferSource(), low = ac.createBiquadFilter(), hum = ac.createOscillator(), hg = ac.createGain(), out = ac.createGain();
+  src.buffer = buf; src.loop = true; src.loopEnd = 4 - 0.25; low.type = 'lowpass'; low.frequency.value = 150; low.Q.value = 0.5;
+  hum.type = 'triangle'; hum.frequency.value = 52; hg.gain.value = 0.16; out.gain.value = 0;
+  src.connect(low).connect(out); hum.connect(hg).connect(out); out.connect(ac.destination); src.start(); hum.start();
+  return {src, low, hum, out};
+}
+function updateRumble() {
+  if (!ac) return;
+  const k = Math.min(1, Math.abs(drumW) / 1.4), t = ac.currentTime; // 1 at about 13 rpm
+  // a slow swell once per turn of the drum, like a load going round
+  rumble.out.gain.setTargetAtTime(muted ? 0 : 0.22 * k * (1 + 0.18 * Math.sin(drum.getAngle())), t, 0.08);
+  rumble.low.frequency.setTargetAtTime(90 + 80 * k, t, 0.1); rumble.hum.frequency.setTargetAtTime(38 + 18 * k, t, 0.1);
+}
+// a soft hop, rising a little further for a bigger jump
+function jumpSound(power) {
+  if (!ac || muted) return;
+  const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(), len = 0.12 + 0.08 * power;
+  o.type = 'sine'; o.frequency.setValueAtTime(190, t); o.frequency.exponentialRampToValueAtTime(380 + 160 * power, t + len);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.13, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.05);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len + 0.06);
+}
+
+// ---------- points ----------
+// tricks: a full turn in the air is a flip (front 10, back 15); in ball mode, rolling all the way round the drum is a loop (20)
+let jumpId = 0, hopArmed = false, arcLeft = 0;
+const ARC = {speed: 0.8, accel: 4}; // flips carry him this much extra sideways speed (m/s), built up at this rate
+let score = 0, flipAcc = 0, flipArmed = false, groundT = 0, touchT = 0, loopAcc = 0, loopChain = 0, unballT = 0, lastTA = null, lastTorso = null, lastPolar = null, scoreBump = 0;
+const pops = [], live = document.getElementById('live');
+// flips are banked in the air and only paid out when he lands on his feet; a bad landing loses them (a bail)
+const bank = {pts: 0, names: []};
+function bankFlip(n, label, col) {
+  bank.pts += n; bank.names.push(label); // nothing shown yet: the flip is announced when he lands
+}
+function payBank() {
+  if (!bank.pts) return;
+  const label = bank.names.length === 1 ? bank.names[0] : bank.names.length + ' flips';
+  award(bank.pts, label, bank.names.length > 1 ? '#ffd166' : bank.names[0] === 'Back flip' ? '#8cc8ff' : '#7dffb0');
+  bank.pts = 0; bank.names.length = 0;
+}
+function bail() {
+  if (!bank.pts) return;
+  bank.pts = 0; bank.names.length = 0;
+}
+function award(n, label, col) {
+  if (phase !== 'play' || koT > 0) return;
+  score += n; scoreBump = 1;
+  const p = ham.torso.getPosition(); pops.push({x: p.x, y: p.y, text: `+${n} ${label}`, col, t: 1.3});
+  live.textContent = `${label}, plus ${n}. ${score} points.`;
+  if (ac && !muted) {
+    const t = ac.currentTime; [0, 0.08].forEach((d, i) => {
+      const o = ac.createOscillator(), g = ac.createGain(); o.type = 'sine'; o.frequency.value = [880, 1320][i];
+      g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(0.06, t + d + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.25);
+      o.connect(g).connect(ac.destination); o.start(t + d); o.stop(t + d + 0.3);
+    });
+  }
+}
+
+// ---------- life ----------
+// a blade (paddle) that hits him hard costs life; a slow bump or a blade just pushing him along costs nothing.
+// Curled up in a ball he can take a harder hit before it counts, and a hit only costs half.
+// After a hit he's safe for a moment so one hit can't drain him.
+// At zero he's knocked out: limp for a couple of seconds, then the level starts again.
+const LIFE_MAX = 100, HIT_SAFE = 1.0;
+// impact speed in m/s needed, life lost at that speed, extra per m/s above it, and the most one hit can cost
+const HIT = {normal: {speed: 3, dmg: 2, per: 0.7, max: 4}, ball: {speed: 4.5, dmg: 1, per: 0.4, max: 2}};
+// only the blades themselves count: socks (and anything else) can knock him about but never cost life
+let life = LIFE_MAX, hurtT = 0, lifeFlash = 0, koT = 0, simT = 0;
+let lifeShown = LIFE_MAX; // trails behind life, so the bar shows the bit he just lost in red before it drains away
+world.on('begin-contact', c => {
+  const fa = c.getFixtureA(), fb = c.getFixtureB(), ba = fa.getBody(), bb = fb.getBody();
+  const paddleIsA = !!fa.paddle && !!bb.ham, paddleIsB = !!fb.paddle && !!ba.ham;
+  if (!paddleIsA && !paddleIsB) return;
+  (paddleIsA ? fa : fb).touchedJump = jumpId; // touched it during this jump: no points for clearing it
+  if (hurtT > 0 || koT > 0 || safeT > 0 || phase !== 'play') return;
+  // one blade pass is one hit: the same blade carrying him up and bumping him again doesn't count twice
+  const blade = paddleIsA ? fa : fb;
+  if (simT - (blade.lastHit ?? -99) < 2.5) return;
+  const hb = paddleIsA ? bb : ba, m = c.getWorldManifold(null), q = m.points[0] || hb.getPosition();
+  const nx = m.normal.x * (paddleIsA ? 1 : -1), ny = m.normal.y * (paddleIsA ? 1 : -1); // from the blade into him
+  const vp = drum.getLinearVelocityFromWorldPoint(q), vh = hb.getLinearVelocityFromWorldPoint(q);
+  const sweep = vp.x * nx + vp.y * ny; // how fast the blade itself is moving into him
+  const impact = (vp.x - vh.x) * nx + (vp.y - vh.y) * ny; // how fast blade and hamster come together
+  const H = ham.ball ? HIT.ball : HIT.normal;
+  if (sweep < 0.6) return; // a stopped or slow blade, or him landing on its back: no damage
+  if (impact < H.speed) return; // a gentle bump or the blade pushing him along: no damage
+  const HIT_DMG = Math.round(Math.min(H.max, H.dmg + (impact - H.speed) * H.per)); // a harder hit costs more
+  life = Math.max(0, life - HIT_DMG); hurtT = HIT_SAFE; lifeFlash = 1; blade.lastHit = simT;
+  const p = ham.torso.getPosition(); pops.push({x: p.x, y: p.y, text: `-${HIT_DMG}`, col: '#ff6b5c', t: 1.3});
+  shake = Math.min(1, shake + 0.4);
+  if (life <= 0) { koT = 2.2; ham.flop = 2; ham.rise = 0.6; pops.push({x: p.x, y: p.y + 0.4, text: 'Knocked out!', col: '#ff6b5c', t: 1.3}); live.textContent = 'Knocked out by a blade.'; }
+  else live.textContent = `Hit by a blade. ${life} life left.`;
+});
+
+// ---------- levels ----------
+// ready: waiting for the first key press. play: the clock is running. done: all seven levels finished.
+let level = 0, phase = 'ready', timeLeft = LEVEL_SECS, levelScore = 0, bannerT = 0, safeT = 0, doneT = 0, retry = false;
+function applyLevel() {
+  const L = LEVELS[level]; S.rpm = L.rpm; S.paddles = L.paddles; S.socks = L.socks;
+  // the drum turns clockwise, so the next blade to reach him comes from the anticlockwise side: give it most of the gap
+  const p = ham.torso.getPosition();
+  bladeOff = L.paddles ? Math.atan2(p.y, p.x) - drum.getAngle() + 0.7 * Math.PI * 2 / L.paddles : 0;
+  buildDrum(); spawnSocks();
+}
+function startLevel(i, again = false) {
+  level = i; phase = 'play'; retry = again; timeLeft = LEVEL_SECS; bannerT = 3; safeT = 2.5; koT = 0;
+  if (again) life = LIFE_MAX; // life carries over from level to level; only a retry after a knockout refills it
+  if (again) score = levelScore; else levelScore = score; // a retry goes back to the points he started the level with
+  hopArmed = false; if (again) bail();
+  applyLevel();
+  live.textContent = `Level ${i + 1}${again ? ' again' : ''}. ${LEVELS[i].hint}.`;
+}
+function newGame(i = 0) { score = 0; life = LIFE_MAX; bail(); startLevel(i); }
+function finishGame() { phase = 'done'; doneT = 0; timeLeft = 0; live.textContent = `All seven levels done. ${score} points.`; }
+function pressed(k) {
+  if (phase === 'ready') newGame();
+  else if (phase === 'done' && doneT > 1.5 && k === 'jump') newGame(); // short wait so a jump already under way doesn't restart it
+}
+function levelClock(dt) {
+  bannerT = Math.max(0, bannerT - dt); safeT = Math.max(0, safeT - dt);
+  if (phase === 'done') doneT += dt;
+  if (phase !== 'play' || koT > 0) return;
+  timeLeft -= dt;
+  if (timeLeft <= 0) { if (level + 1 < LEVELS.length) startLevel(level + 1); else finishGame(); }
+}
+
+// ---------- impacts ----------
+const fx = []; let shake = 0;
+world.on('post-solve', (c, imp) => {
+  const a = c.getFixtureA().getBody(), b = c.getFixtureB().getBody();
+  if (a.ham === b.ham) return;
+  const hb = a.ham ? a : b, dv = imp.normalImpulses[0] / hb.getMass();
+  if (dv < 3.2) return;
+  const str = dv - 3;
+  shake = Math.min(1, shake + str * 0.06); ham.dizzy = Math.min(3, ham.dizzy + str * 0.12);
+  if (hb === ham.head) ham.dizzy += 0.15;
+});
+
+// ---------- simulation ----------
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+// where he'll hit the drum wall if he keeps falling (looks up to 0.45 s ahead); null if not that soon
+function landingIn() {
+  const p = ham.torso.getPosition(), v = ham.torso.getLinearVelocity(), g = -S.grav;
+  for (let t = 0; t <= 0.45; t += 0.015) {
+    const x = p.x + v.x * t, y = p.y + v.y * t + 0.5 * g * t * t, r = Math.hypot(x, y);
+    if (r > R - 0.3) { ham.landQ = {x: x / r, y: y / r}; return t; }
+  }
+  return null;
+}
+let RUN_GRIP = 1.4; // how hard his claws can push against the floor (times his weight)
+function groundInfo() {
+  let nx = 0, ny = 0, px = 0, py = 0, n = 0;
+  for (const b of ham.parts) for (let ce = b.getContactList(); ce; ce = ce.next) {
+    const c = ce.contact; if (!c.isTouching() || ce.other.ham) continue;
+    const m = c.getWorldManifold(null), sg = c.getFixtureA().getBody() === b ? -1 : 1, q = m.points[0] || b.getPosition();
+    nx += m.normal.x * sg; ny += m.normal.y * sg; px += q.x; py += q.y; n++;
+  }
+  if (!n) return null;
+  const l = Math.hypot(nx, ny) || 1; return {nx: nx / l, ny: ny / l, px: px / n, py: py / n};
+}
+function step(dt) {
+  // drum motor
+  const target = phase === 'done' ? 0 : -S.rpm * Math.PI / 30; // negative = clockwise
+  drumW += Math.max(-2 * dt, Math.min(2 * dt, target - drumW)); drum.setAngularVelocity(drumW);
+
+  const dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0); // right = clockwise
+  ham.jumpCd -= dt; ham.flipCd -= dt;
+  // on the ground left/right choose which way he faces (and runs); in the air they spin him instead.
+  // Turning round keeps his body angle; only head and tail swap ends.
+  if (dir && dir !== ham.face && !ham.ball && ham.landed && ham.feetAir < 0.15 && ham.flipCd <= 0 && !(ham.flop > 0) && !keys.jump && ham.charge <= 0) {
+    const t = ham.torso, p = t.getPosition();
+    makeHamster(p.x, p.y, dir, t.getAngle(), t.getLinearVelocity(), t.getAngularVelocity()); ham.flipCd = 0.15;
+  }
+  if (keys.ball && !ham.ball) enterBall(); else if (!keys.ball && ham.ball) exitBall();
+  const T = ham.torso, G = groundInfo(), onG = !!G, w = T.getAngularVelocity(), f = ham.face, v = T.getLinearVelocity();
+  const mass = ham.parts.reduce((m, b) => m + b.getMass(), 0);
+  const wasAir = ham.air;
+  ham.air = onG ? 0 : ham.air + dt;
+  if (G) ham.lastG = G;
+  // feet on a surface: only the legs count, so a head or back scraping the drum isn't standing
+  const feetDown = ham.legs.some(b => { for (let ce = b.getContactList(); ce; ce = ce.next) if (ce.contact.isTouching() && !ce.other.ham) return true; return false; });
+  ham.feetAir = feetDown ? 0 : (ham.feetAir || 0) + dt;
+  if (feetDown && ham.jumpCd <= 0) ham.landed = true; // feet touched down since the last jump
+  // landings: on his feet and square to the surface he keeps going; anything else and he goes limp
+  // for a moment (a proper ragdoll flop), then scrambles back onto his feet by himself
+  ham.flop = Math.max(0, ham.flop - dt); if (ham.flop <= 0) ham.rise = Math.max(0, ham.rise - dt);
+  if (onG && wasAir > 0.3 && !ham.ball && ham.flop <= 0) {
+    const up = T.getWorldVector(V(0, 1)), square = up.x * G.nx + up.y * G.ny;
+    if (feetDown && square > 0.5) {
+      payBank(); // stuck the landing: banked flips pay out
+      for (let i = 0; i < 6; i++) fx.push({x: G.px, y: G.py, vx: (Math.random() - 0.5) * 2.5, vy: Math.random() * 0.8, t: 0.4, dust: 1});
+    } else {
+      bail(); // landed badly: banked flips are lost
+      ham.flop = 0.4; ham.rise = 0.35; ham.dizzy = 2.2; shake = Math.min(1, shake + 0.35);
+    }
+  }
+  // counts as on the ground for a moment after touching it (unless he jumped), so standing up doesn't flicker
+  const GC = ham.air < 0.25 && ham.jumpCd <= 0 ? (G || ham.lastG) : null;
+  // speed of the hamster relative to the surface under him (the drum moves, so he can run on the spot)
+  let relT = 0, tx = 1, ty = 0;
+  if (G) { tx = G.ny; ty = -G.nx; relT = (v.x + drumW * G.py) * tx + (v.y - drumW * G.px) * ty; }
+  // feet near a surface: touching something, or close to the drum wall
+  const feetNear = !ham.ball && (onG || ham.legs.some(b => { const q = b.getWorldPoint(V(0, -0.11 * HS)); return Math.hypot(q.x, q.y) > R - 0.18; }));
+  // holding the direction he faces while on the ground makes him run faster
+  // like a hamster on a wheel he runs to keep up with the floor moving under him (up to his top speed),
+  // so on a stopped drum he stops. Holding the direction he faces makes him run harder.
+  const boosting = !!(dir && dir === f && GC);
+  const runT = boosting ? S.run * S.boost : Math.min(S.run, Math.abs(drumW) * R);
+  // step rate and stride follow how fast his feet are moving over the surface under him
+  // (how hard he's trying counts too, so holding the direction visibly speeds his legs up)
+  const legSpeed = onG ? (runT > 0.05 ? Math.max(Math.abs(relT), runT * 0.8) : 0) : Math.abs(drumW) * R * 0.6;
+  const moving = feetNear && legSpeed > 0.25; // standing still: legs rest in a neutral pose
+  const stepRate = moving ? Math.min(34, 5 + legSpeed * 7) : 0, amp = moving ? 0.55 + 0.1 * Math.min(legSpeed, 4) : 0;
+  ham.walkT += dt * stepRate;
+  // muscles: joints hold a pose (curled up as a ball, scurrying legs near a surface)
+  const sw = Math.sin(ham.walkT) * amp, swV = Math.cos(ham.walkT) * amp * stepRate; // pose and how fast it is moving
+  const poses = ham.ball ? [-1.2 * f, -1.1 * f, 1.1 * f] : feetNear ? [0, sw, -sw] : [0, 0, 0];
+  ham.joints.forEach((j, i) => { j.setMaxMotorTorque(ham.flop > 0 ? 0.002 : (S.stiff + (ham.ball ? 0.6 : 0)) * (i ? 2.2 : 0.4) * HS * HS + (i ? 0.08 : 0.0005)); const ff = feetNear && !ham.ball && i ? (i === 1 ? swV : -swV) : 0; j.setMotorSpeed(ff - 25 * (j.getJointAngle() - poses[i])); });
+  // paws lift on the forward swing: a stiff leg's foot is lowest mid-swing and would catch and scrape on the floor.
+  // While a foot comes forward it has little grip (it slides instead of snagging, but still helps hold him up) and is
+  // drawn tucked up so it reads as lifted; it grips again when it plants for the push.
+  const swinging = moving && !ham.ball && !(ham.flop > 0);
+  ham.lift = ham.lift || [0, 0]; ham.slick = ham.slick || [false, false];
+  ham.legs.forEach((leg, i) => {
+    const lift = swinging ? Math.max(0, (i ? -Math.cos(ham.walkT) : Math.cos(ham.walkT)) * f) : 0, slick = lift > 0;
+    ham.lift[i] = lift;
+    if (slick !== ham.slick[i]) {
+      ham.slick[i] = slick; leg.getFixtureList().setFriction(slick ? 0.2 : 0.7);
+      for (let ce = leg.getContactList(); ce; ce = ce.next) ce.contact.resetFriction();
+    }
+  });
+  if (ham.ball) {
+    // ball: left and right spin it hard; let go and it rolls freely
+    if (dir) T.applyTorque(T.getInertia() * 2.2 * 25 * (-dir * S.spin - w), true);
+    // in the air the held direction also drifts him gently that way
+    if (dir && !onG) T.applyForceToCenter(V(dir * mass * S.grav * 0.15, 0), true);
+    ham.hold = T.getAngle();
+  } else if (ham.flop > 0) {
+    ham.hold = T.getAngle(); // limp: no muscles, no steering, no running
+  } else {
+    // 360 degree turning: holding a key spins him at the turn speed; letting go holds that angle
+    const I = T.getInertia() * 3.2;
+    if (dir && !GC) {
+      T.setAngularVelocity(-dir * S.turn * Math.PI * 2); ham.hold = T.getAngle();
+      // flipping arcs him forward, the way he faces, whether it's a front flip or a back flip
+      if (flipArmed && arcLeft > 0) {
+        const dv = Math.min(arcLeft, ARC.accel * dt); arcLeft -= dv;
+        // ease off when he's already heading into the side wall ahead, so the arc doesn't cut the flip short
+        const ease = Math.max(0.2, 1 - Math.max(0, ham.face * T.getPosition().x) / (R * 0.7));
+        ham.parts.forEach(b => { const v = b.getLinearVelocity(); b.setLinearVelocity(V(v.x + ham.face * dv * ease, v.y)); });
+      }
+    }
+    else {
+      // on the ground with left/right held, or scrambling up after a flop: get onto his feet, square to the surface
+      if ((dir || ham.rise > 0) && GC) {
+        const e = wrap(Math.atan2(-GC.nx, GC.ny) - T.getAngle()), maxW = S.turn * Math.PI * 3;
+        T.setAngularVelocity(Math.max(-maxW, Math.min(maxW, e * 10)));
+        ham.hold = T.getAngle() + e;
+      } else if (!GC && !ham.rise && (ham.landT = landingIn()) !== null) {
+        // landing assist: not spinning and about to land, he turns his feet towards the surface he'll land on
+        // (the drum wall tilts, so "upright" means square to that bit of wall, not to the screen)
+        const q = ham.landQ, e = wrap(Math.atan2(q.x, -q.y) - T.getAngle()), maxW = Math.PI * 4;
+        T.setAngularVelocity(Math.max(-maxW, Math.min(maxW, e * 20)));
+        ham.hold = T.getAngle();
+      } else {
+        const k = S.hold, err = wrap(T.getAngle() - ham.hold);
+        T.applyTorque((-k * err - Math.sqrt(k) * 1.6 * w) * I, true);
+      }
+    }
+    // each foot only pushes while it is planted AND sweeping backwards in its stride, so the legs
+    // are what move him. The push goes in at the foot, which makes his body bob as he runs.
+    // Grip comes from gravity pressing him onto the surface, so it fades to nothing at 3 and 9 o'clock.
+    if (runT > 0.05 && feetNear) {
+      const down = T.getWorldVector(V(0, -1)), cw = Math.cos(ham.walkT);
+      ham.legs.forEach((leg, i) => {
+        const q = leg.getWorldPoint(V(0, -0.11 * HS)), qr = Math.hypot(q.x, q.y);
+        let touching = false; for (let ce = leg.getContactList(); ce; ce = ce.next) if (ce.contact.isTouching() && !ce.other.ham) touching = true;
+        if (!touching) return;                       // foot in the air: no push
+        const sweep = (i ? -cw : cw) * f;                              // < 0 when the foot moves backwards
+        if (sweep >= 0) return;                                        // recovery half of the stride
+        const nx = G ? G.nx : -q.x / qr, ny = G ? G.ny : -q.y / qr;    // surface normal under him
+        if (-(down.x * nx + down.y * ny) < 0.3) return;                // feet not pointing into the surface
+        const tx2 = ny, ty2 = -nx, fw = T.getWorldVector(V(f, 0)), sg = Math.sign(fw.x * tx2 + fw.y * ty2) || 1;
+        const rel = (v.x + drumW * q.y) * tx2 + (v.y - drumW * q.x) * ty2;
+        // a foot can't push harder than friction allows: grip = friction x how hard gravity presses him on
+        // holding the direction digs his claws in: more grip as well as a higher target speed
+        const grip = mass * S.grav * Math.max(0, ny) * RUN_GRIP * (boosting ? 1 + (S.boost - 1) * 2 : 1);
+        const F = Math.max(-grip, Math.min(grip, mass * 30 * (runT - sg * rel) * 3.2 * -sweep));
+        T.applyForce(V(tx2 * sg * F, ty2 * sg * F), q, true);
+      });
+    }
+  }
+  // charge jump: tap for a hop, hold for a big leap (full power after 0.55 s), fires on release.
+  // Forgiving: it still fires up to 0.2 s after he leaves the floor (a small bounce), and a release just
+  // before he touches down is remembered for 0.35 s and fires as he lands, so presses don't get swallowed.
+  const canJump = () => ham.air < 0.2 && ham.jumpCd <= 0 && !(ham.flop > 0);
+  let fireCharge = -1;
+  if (keys.jump) { ham.charge = Math.min(1, ham.charge + dt / 0.55); ham.bufT = 0; }
+  else if (ham.charge > 0) {
+    if (canJump()) fireCharge = ham.charge; else { ham.bufT = 0.35; ham.bufC = ham.charge; }
+    ham.charge = 0;
+  } else if (ham.bufT > 0) {
+    ham.bufT -= dt;
+    if (onG && canJump()) { fireCharge = ham.bufC; ham.bufT = 0; }
+  }
+  if (fireCharge >= 0) {
+    jumpSound(fireCharge);
+    ham.charge = fireCharge;
+    {
+      const pw = S.jump * (0.3 + 0.7 * ham.charge), up = ham.ball ? V(0, 1) : T.getWorldVector(V(0, 1));
+      // ball jumps lean a little towards the held direction
+      const jx = up.x * 0.75 + (G ? G.nx : 0) * 0.35 + (ham.ball ? dir * 0.18 : 0), jy = up.y * 0.75 + (G ? G.ny : 0) * 0.35, l = Math.hypot(jx, jy) || 1, nx = jx / l, ny = jy / l;
+      ham.parts.forEach(b => { const v = b.getLinearVelocity(), cut = Math.min(0, v.x * nx + v.y * ny); b.setLinearVelocity(V(v.x - nx * cut + nx * pw, v.y - ny * cut + ny * pw)); });
+      if (ham.ball && dir) T.setAngularVelocity(-dir * S.spin); // launch already spinning that way
+      ham.jumpCd = 0.2; ham.air = 1; ham.landed = false;
+      flipArmed = !ham.ball; flipAcc = 0; groundT = 0; touchT = -0.05;
+      jumpId++; hopArmed = true; arcLeft = ARC.speed; blades.forEach(b => b.lastRel = null); // a flip only counts if it starts with a jump
+      const p = T.getPosition(); for (let i = 0; i < 3 + ham.charge * 5; i++) fx.push({x: p.x, y: p.y - 0.25 * HS, vx: (Math.random() - 0.5) * 2.5, vy: -Math.random(), t: 0.35, dust: 1});
+    }
+    ham.charge = 0;
+  }
+  world.step(dt, 8, 3);
+  // the physics library sometimes re-wraps a body's stored rotation by a full turn (360 degrees), part
+  // by part. Joints compare raw rotations, so a leg that is physically fine can look bent by 360 degrees
+  // and the joint then fights it with huge forces. Keep every part's rotation on the same turn as the torso.
+  const TA = ham.torso.getAngle();
+  for (const b of [ham.head, ...ham.legs]) {
+    const k = Math.round((b.getAngle() - TA) / (Math.PI * 2));
+    if (k) { b.m_sweep.a -= k * Math.PI * 2; b.m_sweep.a0 -= k * Math.PI * 2; }
+  }
+  // flips: count how far he turns while touching nothing. Facing right, a front flip is clockwise (head goes down first).
+  if (ham.torso !== lastTorso) { lastTorso = ham.torso; lastTA = TA; }
+  const dA = wrap(TA - lastTA); lastTA = TA;
+  // only turning that starts with a jump counts, so rolling or getting tossed by the drum scores nothing.
+  // Forgiving: three quarters of a turn (270 degrees) counts as a flip, and only being back on the ground for a
+  // moment ends the jump, so the takeoff frame, a graze off the sock or a head bump mid-flip don't wipe it
+  const FLIP = Math.PI * 2 * 0.75;
+  // Rolling along the floor after a jump touches down in many short bounces, so it's the total time touching
+  // since the jump that ends it (a graze or two is fine, a tumble isn't), and turning while touching never counts.
+  groundT = onG ? groundT + dt : 0;
+  if (onG) touchT += dt;
+  if (bank.pts) { if (ham.ball || ham.flop > 0 || koT > 0) bail(); else if (groundT > 0.12) payBank(); }
+  if (ham.ball || groundT > 0.12 || touchT > 0.1 || ham.flop > 0) { flipAcc = 0; flipArmed = false; }
+  else if (flipArmed && !onG) {
+    flipAcc += -dA * ham.face;
+    if (flipAcc >= FLIP) { bankFlip(10, 'Front flip', '#7dffb0'); flipAcc -= Math.PI * 2; }
+    else if (flipAcc <= -FLIP) { bankFlip(15, 'Back flip', '#8cc8ff'); flipAcc += Math.PI * 2; }
+  }
+  // blade jumps: +5 when a blade passes underneath him during a jump without him touching it.
+  // A blade sweeps round with the drum, so "underneath" means its angle round the drum crosses his.
+  if (hopArmed && (groundT > 0.12 || ham.flop > 0)) hopArmed = false;
+  if (hopArmed) {
+    const hp = ham.torso.getPosition(), hr = Math.hypot(hp.x, hp.y), ha = Math.atan2(hp.y, hp.x), da = drum.getAngle();
+    for (const b of blades) {
+      const rel = wrap(ha - (b.bladeA + da));
+      if (b.lastRel !== null && !onG && hr > R * 0.3 && Math.sign(rel) !== Math.sign(b.lastRel) && Math.abs(rel) < 0.6 && Math.abs(b.lastRel) < 0.6
+          && b.touchedJump !== jumpId && b.clearedJump !== jumpId) {
+        b.clearedJump = jumpId; award(5, 'Blade jump', '#ffe066');
+      }
+      b.lastRel = rel;
+    }
+  }
+  // loops: in ball mode, track how far round the drum he has travelled; cutting across the middle doesn't count
+  const lp = ham.torso.getPosition();
+  if (ham.ball && Math.hypot(lp.x, lp.y) > R * 0.5) {
+    const polar = Math.atan2(lp.y, lp.x);
+    if (lastPolar !== null) loopAcc += wrap(polar - lastPolar);
+    lastPolar = polar;
+    if (Math.abs(loopAcc) >= Math.PI * 2) {
+      // loops in a row without uncurling are worth less each time (20, 10, 5, then nothing), so just
+      // holding ball and a direction can't farm points forever
+      const pts = [20, 10, 5][loopChain] || 0; loopChain++;
+      if (pts) award(pts, 'Loop', '#ffb15c');
+      loopAcc -= Math.sign(loopAcc) * Math.PI * 2;
+    }
+  } else { loopAcc = 0; lastPolar = null; }
+  // uncurled for a second and a half: the loop chain starts again at 20
+  unballT = ham.ball ? 0 : unballT + dt; if (unballT > 1.5) loopChain = 0;
+  for (const q of pops) q.t -= dt;
+  for (let i = pops.length - 1; i >= 0; i--) if (pops[i].t <= 0) pops.splice(i, 1);
+  scoreBump = Math.max(0, scoreBump - dt * 3);
+  // hard leg limit: the library's joint limits are too soft for such light legs, which can swing round and
+  // poke out of his back. A leg bent past its range is put back at the limit, moving with the body.
+  ham.legs.forEach((leg, i) => {
+    const j = ham.joints[i + 1], rel = leg.getAngle() - TA, lim = 1.2;
+    if (ham.ball || Math.abs(rel) <= lim) return;
+    const a = TA + Math.sign(rel) * lim, h = j.getAnchorA(), o = 0.1 * HS;
+    const c = V(h.x + Math.sin(a) * o, h.y - Math.cos(a) * o);
+    if (Math.hypot(c.x, c.y) > R - 0.07) return; // snapping it there would push the foot through the drum wall
+    leg.setTransform(c, a);
+    // setTransform squashes the angle back into -180..180 degrees; after a few flips the torso's angle is many
+    // turns from that, and the joint would read the leg as bent by whole turns and pin him to the wall. Keep it on the torso's turn.
+    leg.m_sweep.a = leg.m_sweep.a0 = a;
+    leg.setLinearVelocity(ham.torso.getLinearVelocityFromWorldPoint(c));
+    leg.setAngularVelocity(ham.torso.getAngularVelocity());
+  });
+  // keep everything inside the drum if a fast hit tunnels through the wall. Only a part that is really
+  // through counts (a planted foot sits just a few cm from it, which is fine), and the
+  // hamster is moved as one piece, keeping his speed along the wall, so nothing gets yanked by its joints.
+  // a foot poking through the wall holds him against it from outside, like a hook: put that leg back at his hip
+  // (inside his body, where it collides with nothing) and its joint swings it back out, without moving the rest of him
+  if (!ham.ball) ham.legs.forEach((leg, i) => {
+    const p = leg.getPosition(); if (Math.hypot(p.x, p.y) <= R - 0.01) return;
+    const hip = ham.joints[i + 1].getAnchorA();
+    leg.setPosition(V(hip.x, hip.y)); leg.setLinearVelocity(ham.torso.getLinearVelocityFromWorldPoint(hip));
+  });
+  let worst = 0;
+  // each part's centre can't legitimately get closer to the wall than about half its thickness, so past that it
+  // has gone through. In ball mode head and legs are tucked in and don't touch anything, so only the ball counts.
+  for (const b of ham.parts) {
+    const p = b.getPosition(), lim = b === ham.torso ? R - 0.1 : ham.ball ? Infinity : b === ham.head ? R - 0.06 : R + 0.08;
+    worst = Math.max(worst, Math.hypot(p.x, p.y) - lim);
+  }
+  if (worst > 0) {
+    const p = ham.torso.getPosition(), d = Math.hypot(p.x, p.y) || 1, ux = p.x / d, uy = p.y / d;
+    for (const b of ham.parts) {
+      const q = b.getPosition(), v = b.getLinearVelocity(), out = Math.max(0, v.x * ux + v.y * uy);
+      b.setPosition(V(q.x - ux * (worst + 0.08), q.y - uy * (worst + 0.08))); b.setLinearVelocity(V(v.x - ux * out, v.y - uy * out));
+    }
+  }
+  for (const sk of socks) for (const b of sk.segs) {
+    const p = b.getPosition(), d = Math.hypot(p.x, p.y); if (d <= R - 0.01) continue;
+    const ux = p.x / d, uy = p.y / d, v = b.getLinearVelocity(), out = Math.max(0, v.x * ux + v.y * uy);
+    b.setPosition(V(ux * (R - sk.r * 1.3), uy * (R - sk.r * 1.3))); b.setLinearVelocity(V(v.x - ux * out, v.y - uy * out));
+  }
+  simT += dt; hurtT = Math.max(0, hurtT - dt); lifeFlash = Math.max(0, lifeFlash - dt * 2.5);
+  lifeShown = lifeShown > life ? Math.max(life, lifeShown - (lifeFlash > 0 ? 0 : 12 * dt)) : life;
+  if (koT > 0) { koT -= dt; ham.flop = Math.max(ham.flop, 0.05); if (koT <= 0) { ham.rise = 0.6; startLevel(level, true); } }
+  levelClock(dt);
+  ham.dizzy = Math.max(0, ham.dizzy - dt * 0.5); shake *= Math.pow(0.02, dt);
+  ham.blink = ham.blink > 0 ? ham.blink - dt : Math.random() < dt * 0.4 ? 0.12 : 0;
+  for (const f of fx) { f.t -= dt; f.x += f.vx * dt; f.y += f.vy * dt; f.vy -= 6 * dt; }
+  for (let i = fx.length - 1; i >= 0; i--) if (fx[i].t <= 0) fx.splice(i, 1);
+}
+
+// ---------- rendering ----------
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, dpr = 1, safeTop = 0, padH = 0; // safeTop: notch or status bar. padH: strip kept clear for the thumb buttons in portrait
+const resize = () => { dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+  safeTop = parseFloat(getComputedStyle(document.getElementById('safe')).paddingTop) || 0;
+  padH = touchMode && H > W ? H - Math.min(...padButtons.map(b => b.getBoundingClientRect().top)) + 14 : 0; };
+addEventListener('resize', resize); resize();
+const holes = []; for (let r = 0.7; r < R - 0.25; r += 0.42) { const n = Math.floor(r * Math.PI * 2 / 0.38); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + r; holes.push([Math.cos(a) * r, Math.sin(a) * r]); } }
+const circ = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); };
+
+function drawHamster() {
+  const sq = 1 - 0.28 * ham.charge; // squash down while charging a jump
+  const at = (b, fn, k = 1) => { const p = b.getPosition(); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(b.getAngle()); ctx.scale(HS * ham.face * (2 - k), HS * k); fn(); ctx.restore(); };
+  const tp = ham.torso.getPosition();
+  if (ham.charge > 0.05) { // charge meter ring
+    ctx.lineWidth = 0.06; ctx.strokeStyle = '#ffffff40'; circ(tp.x, tp.y, 0.62 * HS); ctx.stroke();
+    ctx.strokeStyle = ham.charge >= 1 ? '#ff5a3c' : '#f2a03e'; ctx.beginPath(); ctx.arc(tp.x, tp.y, 0.62 * HS, Math.PI / 2, Math.PI / 2 - ham.charge * Math.PI * 2, true); ctx.stroke();
+  }
+  if (ham.ball) {
+    at(ham.torso, () => {
+      ctx.fillStyle = '#d9892f'; circ(0, 0, 0.42); ctx.fill();
+      ctx.fillStyle = '#fbe9cf'; ctx.beginPath(); ctx.arc(0, 0, 0.3, -0.6, 1.6); ctx.arc(0, 0, 0.12, 1.6, -0.6, true); ctx.fill();
+      ctx.fillStyle = '#e9a24f'; ctx.beginPath(); ctx.arc(0, 0, 0.36, 2.2, 3.6); ctx.arc(0, 0, 0.24, 3.6, 2.2, true); ctx.fill();
+      ctx.fillStyle = '#c97a27'; circ(0.12, 0.3, 0.08); ctx.fill(); ctx.fillStyle = '#f3b4a8'; circ(0.12, 0.3, 0.045); ctx.fill();
+      for (const a of [-1.2, -0.7, 2.6]) { ctx.fillStyle = '#f3b4a8'; circ(Math.cos(a) * 0.36, Math.sin(a) * 0.36, 0.06); ctx.fill(); }
+      ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.arc(0.24, 0.1, 0.05, Math.PI, 0, true); ctx.stroke();
+      ctx.fillStyle = '#f08aa0'; circ(0.32, -0.02, 0.035); ctx.fill();
+    });
+  } else {
+  // a paw coming forward is drawn tucked up (shorter from the foot end) so it reads as lifted off the floor
+  const leg = (b, far) => at(b, () => { const t = 0.09 * ((ham.lift && ham.lift[ham.legs.indexOf(b)]) || 0); ctx.fillStyle = far ? '#d99a8f' : '#f3b4a8'; ctx.beginPath(); ctx.roundRect(-0.06, -0.13 + t, 0.12, 0.26 - t, 0.05); ctx.fill(); });
+  leg(ham.legs[0], 1); leg(ham.legs[1], 1);
+  at(ham.torso, () => {
+    ctx.fillStyle = '#d9892f'; ctx.beginPath(); ctx.ellipse(0, 0, 0.46, 0.31, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fbe9cf'; ctx.beginPath(); ctx.ellipse(0.04, -0.1, 0.32, 0.17, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e9a24f'; ctx.beginPath(); ctx.ellipse(-0.08, 0.12, 0.26, 0.1, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f3b4a8'; circ(-0.45, 0.02, 0.05); ctx.fill();
+  }, sq);
+  // near legs drawn over the body, offset slightly so they read as a pair
+  ctx.save(); ctx.translate(0.03 * HS * ham.face, -0.02 * HS); leg(ham.legs[0]); leg(ham.legs[1]); ctx.restore();
+  at(ham.head, () => {
+    ctx.fillStyle = '#c97a27'; circ(-0.07, 0.2, 0.08); ctx.fill(); ctx.fillStyle = '#f3b4a8'; circ(-0.07, 0.2, 0.045); ctx.fill();
+    ctx.fillStyle = '#d9892f'; circ(0, 0, 0.24); ctx.fill();
+    ctx.fillStyle = '#fbe9cf'; circ(0.1, -0.08, 0.13); ctx.fill();
+    ctx.fillStyle = '#f08aa0'; circ(0.23, -0.01, 0.04); ctx.fill();
+    if (ham.blink > 0 || ham.dizzy > 1.6) { ctx.strokeStyle = '#1b1b1b'; ctx.lineWidth = 0.03; ctx.beginPath(); ctx.moveTo(0.04, 0.06); ctx.lineTo(0.14, 0.06); ctx.stroke(); }
+    else { ctx.fillStyle = '#1b1b1b'; circ(0.09, 0.06, 0.05); ctx.fill(); ctx.fillStyle = '#fff'; circ(0.105, 0.08, 0.017); ctx.fill(); }
+    ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 0.012; for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0.2, -0.04); ctx.lineTo(0.38, -0.04 + s * 0.06); ctx.stroke(); }
+  });
+  }
+}
+
+// drawn as one soft knitted shape: ribbed cuff, stripes round the leg, and contrast heel and toe
+function drawSock(sk) {
+  const c = sk.col, P = sk.segs.map(b => b.getPosition()), n = P.length, K = 6, line = [];
+  // smooth curve through the segments, with a width that swells at the heel and narrows at the ankle and toe
+  const wide = u => u < 1 ? 0.185 : u < 5 ? 0.178 - 0.004 * u : u < 9.5 ? 0.158 + 0.03 * Math.exp(-((u - SOCK_HEEL) ** 2) / 0.9) : 0.16 + 0.006 * Math.sin((u - 9.5) * 1.1);
+  for (let i = 0; i < n - 1; i++) for (let k = 0; k < K + (i === n - 2 ? 1 : 0); k++) {
+    const a = P[Math.max(0, i - 1)], b = P[i], d = P[i + 1], e = P[Math.min(n - 1, i + 2)], t = k / K, t2 = t * t, t3 = t2 * t;
+    const f = q => 0.5 * (2 * b[q] + (d[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * d[q] - e[q]) * t2 + (3 * b[q] - a[q] - 3 * d[q] + e[q]) * t3);
+    line.push({x: f('x'), y: f('y'), u: i + t, w: wide(i + t)});
+  }
+  line.forEach((q, i) => { const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)], l = Math.hypot(b.x - a.x, b.y - a.y) || 1; q.nx = -(b.y - a.y) / l; q.ny = (b.x - a.x) / l; });
+  const blob = grow => { const s = new Path2D(); for (const q of line) { if (q.u < 0.7) continue; s.moveTo(q.x + q.w + grow, q.y); s.arc(q.x, q.y, q.w + grow, 0, Math.PI * 2); } return s; };
+  // a band straight across the sock between two points along it
+  const band = (u0, u1, grow, col) => {
+    const q = line.filter(p => p.u >= u0 && p.u <= u1); if (q.length < 2) return;
+    ctx.beginPath(); q.forEach(p => ctx.lineTo(p.x + p.nx * (p.w + grow), p.y + p.ny * (p.w + grow))); q.slice().reverse().forEach(p => ctx.lineTo(p.x - p.nx * (p.w + grow), p.y - p.ny * (p.w + grow)));
+    ctx.closePath(); ctx.fillStyle = col; ctx.fill();
+  };
+  const near = u => line.reduce((a, b) => Math.abs(b.u - u) < Math.abs(a.u - u) ? b : a);
+  ctx.save(); ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.fillStyle = c.line; ctx.fill(blob(0.018));
+  const body = blob(0); ctx.fillStyle = c.base; ctx.fill(body);
+  ctx.save(); ctx.clip(body);
+  // stripes, heel patch on the outside of the bend, toe cap
+  band(1.75, 2.2, 0.03, c.trim); band(2.55, 3.0, 0.03, c.trim);
+  const h = P[SOCK_HEEL], ha = P[SOCK_HEEL - 1], hb = P[SOCK_HEEL + 1], ox = 2 * h.x - ha.x - hb.x, oy = 2 * h.y - ha.y - hb.y, ol = Math.hypot(ox, oy) || 1;
+  ctx.fillStyle = c.trim; circ(h.x + ox / ol * 0.09, h.y + oy / ol * 0.09, 0.17); ctx.fill();
+  const toe = P[n - 1], tq = near(n - 2.1); ctx.beginPath();
+  ctx.moveTo(tq.x + tq.nx * 0.3, tq.y + tq.ny * 0.3); ctx.quadraticCurveTo(tq.x + tq.ny * 0.1, tq.y - tq.nx * 0.1, tq.x - tq.nx * 0.3, tq.y - tq.ny * 0.3);
+  ctx.lineTo(toe.x + tq.ny * 0.5 - tq.nx * 0.3, toe.y - tq.nx * 0.5 - tq.ny * 0.3); ctx.lineTo(toe.x + tq.ny * 0.5 + tq.nx * 0.3, toe.y - tq.nx * 0.5 + tq.ny * 0.3); ctx.closePath(); ctx.fill();
+  // fine knit lines along the length, then soft shading down one edge
+  ctx.strokeStyle = c.shade; ctx.globalAlpha = 0.28; ctx.lineWidth = 0.012;
+  for (const o of [-0.6, -0.2, 0.2, 0.6]) { ctx.beginPath(); line.forEach(q => ctx.lineTo(q.x + q.nx * q.w * o, q.y + q.ny * q.w * o)); ctx.stroke(); }
+  ctx.globalAlpha = 0.35; ctx.lineWidth = 0.09; ctx.beginPath(); line.forEach(q => ctx.lineTo(q.x - q.nx * sk.side * q.w, q.y - q.ny * sk.side * q.w)); ctx.stroke();
+  ctx.restore();
+  // ribbed cuff, a touch wider than the leg, with the dark opening showing at its end
+  band(0, 1.25, 0.032, c.line); band(0.08, 1.17, 0.016, c.trim);
+  ctx.strokeStyle = '#00000038'; ctx.lineWidth = 0.014;
+  const c0 = near(0.12), c1 = near(1.12); for (let o = -0.8; o <= 0.81; o += 0.32) { ctx.beginPath(); ctx.moveTo(c0.x + c0.nx * c0.w * o, c0.y + c0.ny * c0.w * o); ctx.lineTo(c1.x + c1.nx * c1.w * o, c1.y + c1.ny * c1.w * o); ctx.stroke(); }
+  const m0 = line[0]; ctx.fillStyle = c.line; ctx.beginPath(); ctx.ellipse(m0.x, m0.y, 0.055, m0.w + 0.03, Math.atan2(m0.ny, m0.nx) - Math.PI / 2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // the whole machine is sized from the porthole (pr); everything else is measured in pr.
+  // On wide screens the plinth runs off the bottom so the porthole stays big.
+  const room = H - safeTop - padH, pr = Math.min(W / 2 / 1.3, (room - 16) / 3.08), cw = 1.62 * pr;
+  const top = safeTop + Math.max(8, (padH ? room - 3.08 * pr : H - 4.95 * pr) / 2), cx = W / 2, cy = top + 1.8 * pr, bot = cy + 3.1 * pr;
+  const sx = (Math.random() - 0.5) * shake * 8, sy = (Math.random() - 0.5) * shake * 8;
+  const rr = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
+  // room: dark wall, floor and the machine's shadow
+  let g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#30363e'); g.addColorStop(1, '#1d2127');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (bot + 0.05 * pr < H) { ctx.fillStyle = '#16191d'; ctx.fillRect(0, bot, W, H - bot); }
+  ctx.fillStyle = '#0006'; ctx.beginPath(); ctx.ellipse(cx, bot + 0.04 * pr, cw * 1.08, 0.12 * pr, 0, 0, Math.PI * 2); ctx.fill();
+  // cabinet: brushed grey with a soft sheen down the middle
+  ctx.fillStyle = '#0005'; rr(cx - cw + 6, top + 10, cw * 2, bot - top, 0.1 * pr); ctx.fill();
+  g = ctx.createLinearGradient(cx - cw, 0, cx + cw, 0);
+  g.addColorStop(0, '#8d9399'); g.addColorStop(0.08, '#a5abb1'); g.addColorStop(0.5, '#b2b8be'); g.addColorStop(0.92, '#a1a7ad'); g.addColorStop(1, '#868c92');
+  ctx.fillStyle = g; rr(cx - cw, top, cw * 2, bot - top, 0.1 * pr); ctx.fill();
+  ctx.strokeStyle = '#ffffff30'; ctx.lineWidth = 2; rr(cx - cw + 1, top + 1, cw * 2 - 2, bot - top - 2, 0.1 * pr); ctx.stroke();
+  // seam under the top section
+  ctx.fillStyle = '#7d838955'; ctx.fillRect(cx - cw + 0.04 * pr, cy - 1.27 * pr, cw * 2 - 0.08 * pr, 2);
+  ctx.fillStyle = '#ffffff25'; ctx.fillRect(cx - cw + 0.04 * pr, cy - 1.27 * pr + 2, cw * 2 - 0.08 * pr, 1);
+  // inset service panels: one on the left, two stacked on the right
+  const inset = (x, y, w, h) => {
+    ctx.fillStyle = '#9aa0a6'; rr(x, y, w, h, 0.04 * pr); ctx.fill();
+    ctx.strokeStyle = '#7a8086'; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = '#ffffff35'; ctx.lineWidth = 1; rr(x + 2, y + 2, w - 4, h - 4, 0.035 * pr); ctx.stroke();
+  };
+  // coin mechanism, top left: brushed steel plate with a chrome coin slot
+  {
+    const x = cx - 1.52 * pr, y = cy - 1.72 * pr, w = 0.6 * pr, h = 0.4 * pr, u = pr / 100;
+    inset(x, y, w, h);
+    let g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, '#e9ecef'); g.addColorStop(0.5, '#c4c9ce'); g.addColorStop(1, '#a9afb5');
+    ctx.fillStyle = g; rr(x + 3 * u, y + 3 * u, w - 6 * u, h - 6 * u, 3 * u); ctx.fill();
+    ctx.strokeStyle = '#80868c'; ctx.lineWidth = 1; ctx.stroke();
+    for (const [sx2, sy2] of [[x + 6 * u, y + 6 * u], [x + w - 6 * u, y + 6 * u], [x + 6 * u, y + h - 6 * u], [x + w - 6 * u, y + h - 6 * u]]) { ctx.fillStyle = '#8b9197'; circ(sx2, sy2, 1.3 * u); ctx.fill(); }
+    // coin slot: raised chrome bezel with a dark vertical slit, a little right of centre on the plate
+    const bw = 16 * u, bh = h - 16 * u, bx = x + w / 2 - bw / 2 + 8 * u, by = y + 8 * u;
+    g = ctx.createLinearGradient(bx, 0, bx + bw, 0); g.addColorStop(0, '#f8f9fa'); g.addColorStop(0.5, '#9ea4aa'); g.addColorStop(1, '#e3e6e9');
+    ctx.fillStyle = '#5f656b'; rr(bx - 1, by - 1, bw + 2, bh + 2, 4 * u); ctx.fill();
+    ctx.fillStyle = g; rr(bx, by, bw, bh, 4 * u); ctx.fill();
+    ctx.fillStyle = '#121417'; rr(bx + bw / 2 - 1.4 * u, by + 5 * u, 2.8 * u, bh - 10 * u, 1.4 * u); ctx.fill();
+    ctx.strokeStyle = '#ffffff60'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(bx + bw / 2 + 1.6 * u, by + 5 * u); ctx.lineTo(bx + bw / 2 + 1.6 * u, by + bh - 5 * u); ctx.stroke();
+  }
+  // points counter: a compact 4-digit LED readout top right of the door (kept on screen when the cabinet is cropped).
+  // Unlit 8s sit behind the digits like a real segment display, so it always reads as four places.
+  {
+    // on narrow screens the cabinet is cropped, so it shrinks to fit between the control panel and the screen edge
+    const w = Math.max(0.3 * pr, Math.min(0.52 * pr, W - 8 - (cx + 0.86 * pr))), h = 0.3 * pr, x = Math.min(cx + 0.98 * pr, W - w - 8), y = cy - 1.72 * pr;
+    inset(x, y, w, h);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#4b5158'; ctx.font = `800 ${Math.max(9, Math.round(0.045 * pr))}px Nunito, sans-serif`; ctx.fillText('points', x + w / 2, y + 0.05 * pr);
+    const wx = x + 0.03 * pr, wy = y + 0.09 * pr, ww = w - 0.06 * pr, wh = h - 0.12 * pr;
+    ctx.fillStyle = '#111316'; rr(wx, wy, ww, wh, 0.02 * pr); ctx.fill();
+    const txt = String(score), n = Math.max(4, txt.length), pad = 0.03 * pr;
+    let fs = wh * 0.82; ctx.font = `700 ${Math.round(fs)}px ui-monospace, Menlo, Consolas, monospace`;
+    const tw = ctx.measureText('8'.repeat(n)).width; if (tw > ww - pad * 2) { fs *= (ww - pad * 2) / tw; ctx.font = `700 ${Math.round(fs)}px ui-monospace, Menlo, Consolas, monospace`; }
+    ctx.textAlign = 'right'; const tx = wx + ww - pad, ty = wy + wh / 2 + 1;
+    ctx.fillStyle = '#3a1512'; ctx.fillText('8'.repeat(n), tx, ty);
+    ctx.fillStyle = scoreBump > 0 ? '#ffe36b' : '#ff4236'; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 5 + scoreBump * 10;
+    ctx.fillText(txt, tx, ty); ctx.shadowBlur = 0;
+  }
+  // life bar: a labelled, segmented LED strip under the points readout, green to amber to red as he gets hurt
+  {
+    const w = Math.max(0.3 * pr, Math.min(0.52 * pr, W - 8 - (cx + 0.86 * pr))), x = Math.min(cx + 0.98 * pr, W - w - 8), y = cy - 1.39 * pr, h = 0.16 * pr;
+    inset(x, y, w, h);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#4b5158'; ctx.font = `800 ${Math.max(9, Math.round(0.045 * pr))}px Nunito, sans-serif`; ctx.fillText('life', x + w / 2, y + 0.04 * pr);
+    const wx = x + 0.025 * pr, wy = y + 0.075 * pr, ww = w - 0.05 * pr, wh = h - 0.1 * pr;
+    ctx.fillStyle = '#111316'; rr(wx, wy, ww, wh, 0.012 * pr); ctx.fill();
+    const segs = 10, gap = 0.008 * pr, sw2 = (ww - gap * (segs + 1)) / segs;
+    const lit = life / LIFE_MAX * segs, was = lifeShown / LIFE_MAX * segs; // in blocks; the last one can be part lit, so every hit shows
+    const col = life > 50 ? '#4fd27b' : life > 20 ? '#ffb347' : '#ff4236';
+    for (let i = 0; i < segs; i++) {
+      const bx = wx + gap + i * (sw2 + gap), full = Math.min(1, Math.max(0, lit - i)), lost = Math.min(1, Math.max(0, was - i));
+      ctx.fillStyle = '#26292d'; rr(bx, wy + gap, sw2, wh - gap * 2, 0.006 * pr); ctx.fill();
+      if (lost > full) { ctx.fillStyle = '#ff4236'; ctx.fillRect(bx, wy + gap, sw2 * lost, wh - gap * 2); }
+      if (full > 0) { ctx.fillStyle = ctx.shadowColor = col; ctx.shadowBlur = 4 + lifeFlash * 8; rr(bx, wy + gap, sw2 * full, wh - gap * 2, Math.min(0.006 * pr, sw2 * full / 2)); ctx.fill(); ctx.shadowBlur = 0; }
+    }
+    if (lifeFlash > 0) { ctx.fillStyle = `rgba(255,70,54,${lifeFlash * 0.35})`; rr(x, y, w, h, 0.03 * pr); ctx.fill(); }
+  }
+  // control panel: brushed aluminium with a key lock, status lights and the LED speed display
+  const px = cx - 0.82 * pr, py = cy - 1.74 * pr, pw = 1.64 * pr, ph = 0.42 * pr;
+  ctx.fillStyle = '#6f757b'; rr(px - 3, py - 3, pw + 6, ph + 6, 0.05 * pr); ctx.fill();
+  g = ctx.createLinearGradient(0, py, 0, py + ph); g.addColorStop(0, '#eef0f2'); g.addColorStop(1, '#c9cdd2');
+  ctx.fillStyle = g; rr(px, py, pw, ph, 0.04 * pr); ctx.fill();
+  ctx.strokeStyle = '#00000010'; ctx.lineWidth = 1;
+  for (let i = 1; i < 14; i++) { ctx.beginPath(); ctx.moveTo(px + 4, py + i * ph / 14); ctx.lineTo(px + pw - 4, py + i * ph / 14); ctx.stroke(); }
+  ctx.fillStyle = '#8b9197'; circ(cx, py + 0.08 * pr, 0.04 * pr); ctx.fill(); ctx.fillStyle = '#3d434a'; circ(cx, py + 0.08 * pr, 0.022 * pr); ctx.fill();
+  // one program button per level: green for the level being played, dim green for the ones already done
+  for (let i = 0; i < LEVELS.length; i++) {
+    const bx = px + 0.055 * pr + i * 0.105 * pr, by = py + 0.15 * pr, on = phase === 'play' && i === level, past = phase === 'done' || (phase === 'play' && i < level);
+    ctx.fillStyle = on ? '#2fd267' : past ? '#5f9c74' : '#9aa0a6'; if (on) { ctx.shadowColor = '#2fd267'; ctx.shadowBlur = 6; }
+    circ(bx + 0.045 * pr, by, 0.016 * pr); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#f7f8f9'; rr(bx, by + 0.04 * pr, 0.09 * pr, 0.09 * pr, 0.015 * pr); ctx.fill();
+    ctx.strokeStyle = '#a9aeb4'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#4b5158'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `800 ${Math.max(8, Math.round(0.055 * pr))}px Nunito, sans-serif`; ctx.fillText(i + 1, bx + 0.045 * pr, by + 0.088 * pr);
+  }
+  ctx.fillStyle = '#5b6168'; ctx.font = `700 ${Math.max(8, Math.round(0.045 * pr))}px Nunito, sans-serif`; ctx.fillText('level', px + 0.415 * pr, py + 0.37 * pr);
+  ctx.fillStyle = '#f7f8f9'; circ(px + 0.86 * pr, py + 0.27 * pr, 0.055 * pr); ctx.fill(); ctx.strokeStyle = '#a9aeb4'; ctx.stroke();
+  ctx.fillStyle = '#2f7fd8'; ctx.beginPath(); const tx0 = px + 0.84 * pr, ty0 = py + 0.25 * pr; ctx.moveTo(tx0, ty0); ctx.lineTo(tx0 + 0.035 * pr, ty0 + 0.02 * pr); ctx.lineTo(tx0, ty0 + 0.04 * pr); ctx.fill();
+  const lx = px + 1.02 * pr, ly = py + 0.14 * pr, lw = 0.5 * pr, lh = 0.18 * pr;
+  ctx.fillStyle = '#111316'; rr(lx, ly, lw, lh, 0.02 * pr); ctx.fill();
+  ctx.fillStyle = '#ff4236'; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 6;
+  ctx.font = `700 ${Math.round(lh * 0.72)}px ui-monospace, Menlo, Consolas, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const secs = Math.max(0, Math.ceil(timeLeft)); ctx.fillText(`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`, lx + lw / 2, ly + lh / 2 + 1);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#5b6168'; ctx.font = `700 ${Math.max(8, Math.round(0.045 * pr))}px Nunito, sans-serif`; ctx.fillText('time left', lx + lw / 2, ly + lh + 0.05 * pr);
+  // dark accent panel down the left side, tucked behind the door, with the maker's badge
+  ctx.save(); rr(cx - cw, top, cw * 2, bot - top, 0.1 * pr); ctx.clip();
+  g = ctx.createLinearGradient(cx - cw, 0, cx - 0.5 * pr, 0); g.addColorStop(0, '#22384a'); g.addColorStop(1, '#2c4559');
+  ctx.fillStyle = g; rr(cx - cw - 10, cy - 1.12 * pr, cw - 0.4 * pr + 10, 2.24 * pr, 0.04 * pr); ctx.fill();
+  ctx.restore();
+  const bx = cx - 1.52 * pr, by = cy - 0.92 * pr, bs = 0.09 * pr;
+  ctx.strokeStyle = '#e8eef3'; ctx.lineWidth = Math.max(1.5, 0.012 * pr); rr(bx, by, bs, bs, 0.015 * pr); ctx.stroke();
+  circ(bx + bs / 2, by + bs / 2, bs * 0.28); ctx.stroke();
+  ctx.fillStyle = '#e8eef3'; ctx.textAlign = 'left'; ctx.font = `800 ${Math.round(0.07 * pr)}px Nunito, sans-serif`;
+  ctx.fillText('Tumblemaster', bx, by + bs + 0.08 * pr);
+  ctx.fillStyle = '#9fb3c4'; ctx.font = `700 ${Math.max(8, Math.round(0.04 * pr))}px Nunito, sans-serif`; ctx.fillText('Hamster edition', bx, by + bs + 0.15 * pr);
+  // plinth: a seam that dips under the door, two screws and the feet
+  ctx.strokeStyle = '#7a8086'; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(cx - cw, cy + 1.42 * pr); ctx.lineTo(cx - 1.0 * pr, cy + 1.42 * pr);
+  ctx.bezierCurveTo(cx - 0.75 * pr, cy + 1.42 * pr, cx - 0.6 * pr, cy + 1.6 * pr, cx, cy + 1.6 * pr);
+  ctx.bezierCurveTo(cx + 0.6 * pr, cy + 1.6 * pr, cx + 0.75 * pr, cy + 1.42 * pr, cx + 1.0 * pr, cy + 1.42 * pr); ctx.lineTo(cx + cw, cy + 1.42 * pr); ctx.stroke();
+  ctx.strokeStyle = '#ffffff30'; ctx.lineWidth = 1; ctx.save(); ctx.translate(0, 2); ctx.stroke(); ctx.restore();
+  for (const s2 of [-1, 1]) {
+    const qx = cx + s2 * 0.62 * pr, qy = bot - 0.12 * pr;
+    ctx.fillStyle = '#c3c8cd'; circ(qx, qy, 0.035 * pr); ctx.fill(); ctx.strokeStyle = '#6f757b'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(qx - 0.02 * pr, qy); ctx.lineTo(qx + 0.02 * pr, qy); ctx.stroke();
+    ctx.fillStyle = '#25292e'; rr(cx + s2 * (cw - 0.2 * pr) - 0.08 * pr, bot - 2, 0.16 * pr, 0.05 * pr, 2); ctx.fill();
+  }
+  // controls help, on the wall beside the machine when there's room
+  const side = cx - cw;
+  if (side > 230 && !touchMode) {
+    ctx.fillStyle = '#aab4bf'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '700 14px Nunito, sans-serif';
+    ['A / D or arrows', '  face left or right (ground)', '  spin (air)', 'Space or W: jump', '  hold for higher', 'S or Shift: ball', 'R: reset', 'M: sound on or off', '', 'Points', '  front flip 10', '  back flip 15', '  (paid when he lands on his feet)', '  ball loop round the drum 20', '  (less for each loop in a row)', '  jump over a blade 5', '', 'Life', '  a blade hit costs 2 to 4', '  curled in a ball: harder hits only, costs 1 or 2', '  at zero: the level starts again'].forEach((t, i) => ctx.fillText(t, 18, 18 + i * 20));
+  }
+
+  ctx.save(); ctx.translate(sx, sy);
+  // door: dark gasket, chrome outer ring, wide white bezel, then the dark lip around the glass
+  ctx.fillStyle = '#0004'; circ(cx + 3, cy + 6, pr * 1.27); ctx.fill();
+  ctx.fillStyle = '#5a6168'; circ(cx, cy, pr * 1.26); ctx.fill();
+  g = ctx.createLinearGradient(cx - pr, cy - pr * 1.2, cx + pr, cy + pr * 1.2);
+  g.addColorStop(0, '#f4f6f8'); g.addColorStop(0.35, '#b9bfc5'); g.addColorStop(0.55, '#eef1f3'); g.addColorStop(1, '#8f969d');
+  ctx.fillStyle = g; circ(cx, cy, pr * 1.22); ctx.fill();
+  g = ctx.createLinearGradient(cx, cy - pr * 1.1, cx, cy + pr * 1.1); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#d5d9dd');
+  ctx.fillStyle = g; circ(cx, cy, pr * 1.15); ctx.fill();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = pr * 0.012; ctx.beginPath(); ctx.arc(cx, cy, pr * 1.12, Math.PI * 1.05, Math.PI * 1.6); ctx.stroke();
+  g = ctx.createLinearGradient(cx, cy - pr, cx, cy + pr); g.addColorStop(0, '#9aa1a8'); g.addColorStop(0.5, '#dfe3e6'); g.addColorStop(1, '#8a9198');
+  ctx.fillStyle = g; circ(cx, cy, pr * 1.02); ctx.fill();
+  // interior
+  ctx.save(); circ(cx, cy, pr * 0.97); ctx.clip();
+  ctx.translate(cx, cy); const s = pr * 0.95 / R; ctx.scale(s, -s);
+  g = ctx.createRadialGradient(0, 1.5, 0.5, 0, 0, R * 1.05); g.addColorStop(0, '#9aa3ad'); g.addColorStop(0.7, '#5f6872'); g.addColorStop(1, '#2d333a');
+  ctx.fillStyle = g; circ(0, 0, R * 1.1); ctx.fill();
+  const da = drum.getAngle();
+  ctx.save(); ctx.rotate(da); ctx.fillStyle = '#2b3138'; ctx.beginPath(); for (const [x, y] of holes) { ctx.moveTo(x + 0.05, y); ctx.arc(x, y, 0.05, 0, Math.PI * 2); } ctx.fill();
+  ctx.fillStyle = '#4a525b'; circ(0, 0, 0.45); ctx.fill(); ctx.fillStyle = '#6c757f'; circ(0, 0, 0.3); ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 0.12; ctx.strokeStyle = '#3a4148'; circ(0, 0, R + 0.02); ctx.stroke();
+  // paddles
+  ctx.save(); ctx.rotate(da);
+  for (const p of paddleShapes) { ctx.fillStyle = '#b5bcc4'; ctx.beginPath(); p.forEach(v => ctx.lineTo(v.x, v.y)); ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#e9edf1'; ctx.lineWidth = 0.05; ctx.stroke(); }
+  ctx.restore();
+  socks.forEach(drawSock);
+  // flickers while he's safe after a blade hit
+  if (hurtT > 0 && koT <= 0 && Math.floor(hurtT * 14) % 2) ctx.globalAlpha = 0.4;
+  drawHamster(); ctx.globalAlpha = 1;
+  for (const f of fx) { if (f.dust) { ctx.fillStyle = `rgba(230,230,230,${f.t * 2})`; circ(f.x, f.y, 0.08); ctx.fill(); } }
+  ctx.restore();
+  // glass
+  ctx.save(); circ(cx, cy, pr * 0.97); ctx.clip();
+  g = ctx.createRadialGradient(cx - pr * 0.3, cy - pr * 0.4, pr * 0.1, cx, cy, pr); g.addColorStop(0, '#ffffff22'); g.addColorStop(1, '#1a3a5022');
+  ctx.fillStyle = g; ctx.fillRect(cx - pr, cy - pr, pr * 2, pr * 2);
+  ctx.strokeStyle = '#ffffff40'; ctx.lineWidth = pr * 0.05; ctx.beginPath(); ctx.arc(cx, cy, pr * 0.82, Math.PI * 1.08, Math.PI * 1.42); ctx.stroke();
+  ctx.strokeStyle = '#ffffff20'; ctx.lineWidth = pr * 0.025; ctx.beginPath(); ctx.arc(cx, cy, pr * 0.74, Math.PI * 1.12, Math.PI * 1.3); ctx.stroke();
+  ctx.restore();
+  ctx.lineWidth = pr * 0.03; ctx.strokeStyle = '#2b3036'; circ(cx, cy, pr * 0.97); ctx.stroke();
+  // trick popups float up from where he did it
+  const ws = pr * 0.95 / R;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.font = `800 ${Math.max(16, Math.round(0.09 * pr))}px Nunito, sans-serif`;
+  for (const q of pops) {
+    const k = 1.3 - q.t, px2 = cx + q.x * ws, py2 = cy - q.y * ws - 0.25 * pr - k * 0.25 * pr;
+    ctx.globalAlpha = Math.max(0, Math.min(1, q.t * 2.5)) * (q.faint ? 0.6 : 1);
+    ctx.strokeStyle = '#000a'; ctx.lineWidth = 5; ctx.strokeText(q.text, px2, py2);
+    ctx.fillStyle = q.col; ctx.fillText(q.text, px2, py2);
+  }
+  // level banner across the top of the porthole
+  const banner = phase === 'ready' ? ['Level 1', phone ? 'Tap a button to start' : 'Click a button or press a key'] : phase === 'done' ? ['Finished!', `${score} points. Jump to play again`]
+    : bannerT > 0 ? [`Level ${level + 1}`, retry ? 'Knocked out. Try again' : LEVELS[level].hint] : null;
+  if (banner) {
+    ctx.globalAlpha = phase === 'play' ? Math.min(1, bannerT * 2) : 1;
+    [[banner[0], 0.2, -0.48, '#ffffff'], [banner[1], 0.085, -0.31, '#ffe0b0']].forEach(([t, size, dy, col]) => {
+      ctx.font = `800 ${Math.max(14, Math.round(size * pr))}px Nunito, sans-serif`;
+      ctx.strokeStyle = '#000a'; ctx.lineWidth = Math.max(4, 0.025 * pr); ctx.strokeText(t, cx, cy + dy * pr); ctx.fillStyle = col; ctx.fillText(t, cx, cy + dy * pr);
+    });
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+let last = performance.now(), accT = 0;
+const DT = 1 / 120;
+function frame(now) {
+  accT += Math.min(0.05, (now - last) / 1000); last = now;
+  while (accT >= DT) { step(DT); accT -= DT; }
+  updateRumble(); draw(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+// installable app: keeps a saved copy so it opens offline (browsers only allow this over https or on this computer)
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__dbg = {world, get ham() { return ham; }, get drum() { return drum; }, keys, S, step, get rumble() { return rumble; }, get ac() { return ac; }, LEVELS, startLevel, newGame, get level() { return level; }, get phase() { return phase; }, get timeLeft() { return timeLeft; }, socks: () => socks.length, get score() { return score; }, get life() { return life; }, get koT() { return koT; }, HIT, pops, blades, ARC, get grip() { return RUN_GRIP; }, set grip(v) { RUN_GRIP = v; }};
+}
+</script>
+</body>
+</html>
