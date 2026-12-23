@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Hamster">
-<meta name="theme-color" content="#2a2f36">
+<meta name="theme-color" content="#2b5156">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
@@ -24,7 +24,7 @@
 :root{color-scheme:light dark;--card:light-dark(#ffffffee,#1d2126ee);--ink:light-dark(#1d232b,#e8ecf0);--mute:light-dark(#5b6673,#9aa6b2);--acc:#f2762e;--line:light-dark(#d9dee4,#363d46)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;background:#2a2f36;color:var(--ink);font:15px/1.4 Nunito,system-ui,sans-serif}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;background:linear-gradient(#2b5156 50%,#8b7663 50%);color:var(--ink);font:15px/1.4 Nunito,system-ui,sans-serif}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer;background:var(--acc);color:#fff}
 button:focus-visible{outline:3px solid #4aa3ff;outline-offset:2px}
@@ -752,18 +752,53 @@ function drawSock(sk) {
   ctx.restore();
 }
 
+// The laundry room: a tiled wall carrying on up out of sight, and a checkered floor running from the wall towards us.
+// Painted once per screen size and reused every frame.
+let roomCv = null, roomKey = '';
+function roomPicture(pr, cx, top, bot) {
+  const key = [W, H, dpr, pr, bot].join(); if (key === roomKey) return roomCv;
+  roomKey = key; roomCv = document.createElement('canvas'); roomCv.width = W * dpr; roomCv.height = H * dpr;
+  const c = roomCv.getContext('2d'); c.scale(dpr, dpr);
+  const edge = bot - 0.3 * pr, t = 0.36 * pr; // edge: where wall meets floor, behind the machine. t: tile size
+  const noise = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5; return v - Math.floor(v); };
+  // wall, tiled upwards from the skirting board
+  c.fillStyle = '#2f5a5e'; c.fillRect(0, 0, W, H);
+  for (let j = 0; edge - j * t > 0; j++) for (let i = Math.floor(-cx / t) - 1; cx + i * t < W; i++) {
+    const x = cx + i * t + 1.2, y = edge - (j + 1) * t + 1.2, w = t - 2.4;
+    c.fillStyle = `hsl(${181 + noise(i, j) * 6} 29% ${50 + noise(j, i) * 5}%)`; c.beginPath(); c.roundRect(x, y, w, w, 2.5); c.fill();
+    c.fillStyle = '#ffffff30'; c.fillRect(x + 2, y + 1, w - 4, 1.2); c.fillStyle = '#00000026'; c.fillRect(x + 2, y + w - 2, w - 4, 1.4); // glazed edges
+  }
+  let g = c.createLinearGradient(0, 0, 0, Math.max(top, 0.5 * edge)); g.addColorStop(0, '#0d232899'); g.addColorStop(1, '#0d232800');
+  c.fillStyle = g; c.fillRect(0, 0, W, edge); // the light fades towards the ceiling
+  // floor in perspective: eye level is well up the machine, so the tiles get bigger as they come towards us
+  if (edge < H) {
+    const eye = edge - 1.7 * pr, deep = edge - eye, step = 0.085, tw = 0.42 * pr, yAt = i => eye + deep / Math.max(0.02, 1 - i * step);
+    for (let i = 0; yAt(i) < H && i < 11; i++) {
+      const y0 = yAt(i), y1 = yAt(i + 1), k0 = (y0 - eye) / deep, k1 = (y1 - eye) / deep, n = Math.ceil(Math.max(cx, W - cx) / (tw * k0)) + 1;
+      for (let j = -n; j < n; j++) {
+        c.fillStyle = (i + j) & 1 ? '#ddd3c1' : '#8b6f5a'; c.beginPath();
+        c.moveTo(cx + j * tw * k0, y0); c.lineTo(cx + (j + 1) * tw * k0, y0); c.lineTo(cx + (j + 1) * tw * k1, y1); c.lineTo(cx + j * tw * k1, y1); c.closePath(); c.fill();
+      }
+    }
+    g = c.createLinearGradient(0, edge, 0, H); g.addColorStop(0, '#1a100a90'); g.addColorStop(0.45, '#1a100a30'); g.addColorStop(1, '#1a100a48'); c.fillStyle = g; c.fillRect(0, edge, W, H - edge);
+    c.fillStyle = '#dfe5e4'; c.fillRect(0, edge - 0.09 * pr, W, 0.09 * pr); c.fillStyle = '#00000030'; c.fillRect(0, edge - 0.02 * pr, W, 0.02 * pr); // skirting board
+  }
+  return roomCv;
+}
+
 function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   // the whole machine is sized from the porthole (pr); everything else is measured in pr.
   // On wide screens the plinth runs off the bottom so the porthole stays big.
   const room = H - safeTop - padH, pr = Math.min(W / 2 / 1.3, (room - 16) / 3.08), cw = 1.62 * pr;
-  const top = safeTop + Math.max(8, (padH ? room - 3.08 * pr : H - 4.95 * pr) / 2), cx = W / 2, cy = top + 1.8 * pr, bot = cy + 3.1 * pr;
+  const top = safeTop + Math.max(8, (padH ? room - 3.08 * pr : H - 4.95 * pr) / 2), cx = W / 2, cy = top + 1.8 * pr;
+  // on an upright phone the machine stops short of the bottom, so the floor shows behind the buttons
+  const bot = padH ? Math.max(cy + 1.7 * pr, Math.min(cy + 3.1 * pr, H - padH)) : cy + 3.1 * pr;
   const sx = (Math.random() - 0.5) * shake * 8, sy = (Math.random() - 0.5) * shake * 8;
   const rr = (x, y, w, h, r) => { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); };
-  // room: dark wall, floor and the machine's shadow
-  let g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#30363e'); g.addColorStop(1, '#1d2127');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  if (bot + 0.05 * pr < H) { ctx.fillStyle = '#16191d'; ctx.fillRect(0, bot, W, H - bot); }
+  // room: tiled wall, checkered floor and the machine's shadow
+  ctx.drawImage(roomPicture(pr, cx, top, bot), 0, 0, W, H);
+  let g;
   ctx.fillStyle = '#0006'; ctx.beginPath(); ctx.ellipse(cx, bot + 0.04 * pr, cw * 1.08, 0.12 * pr, 0, 0, Math.PI * 2); ctx.fill();
   // cabinet: brushed grey with a soft sheen down the middle
   ctx.fillStyle = '#0005'; rr(cx - cw + 6, top + 10, cw * 2, bot - top, 0.1 * pr); ctx.fill();
@@ -886,7 +921,7 @@ function draw() {
   // controls help, on the wall beside the machine when there's room
   const side = cx - cw;
   if (side > 230 && !touchMode) {
-    ctx.fillStyle = '#aab4bf'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '700 14px Nunito, sans-serif';
+    ctx.fillStyle = '#e4efee'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '700 14px Nunito, sans-serif';
     ['A / D or arrows', '  face left or right (ground)', '  spin (air)', 'Space or W: jump', '  hold for higher', 'S or Shift: ball', 'R: reset', 'M: sound on or off', '', 'Points', '  front flip 10', '  back flip 15', '  (paid when he lands on his feet)', '  ball loop round the drum 20', '  (less for each loop in a row)', '  jump over a blade 5', '', 'Life', '  a blade hit costs 2 to 4', '  curled in a ball: harder hits only, costs 1 or 2', '  at zero: the level starts again'].forEach((t, i) => ctx.fillText(t, 18, 18 + i * 20));
   }
 
