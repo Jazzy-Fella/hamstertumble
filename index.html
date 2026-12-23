@@ -287,8 +287,8 @@ function award(n, label, col) {
 // After a hit he's safe for a moment so one hit can't drain him.
 // At zero he's knocked out: limp for a couple of seconds, then the level starts again.
 const LIFE_MAX = 100, HIT_SAFE = 1.0;
-// impact speed in m/s needed, life lost at that speed, extra per m/s above it, and the most one hit can cost
-const HIT = {normal: {speed: 3, dmg: 2, per: 0.7, max: 4}, ball: {speed: 4.5, dmg: 1, per: 0.4, max: 2}};
+// impact speed in m/s needed, and life lost
+const HIT = {normal: {speed: 3, dmg: 10}, ball: {speed: 4.5, dmg: 5}};
 // only the blades themselves count: socks (and anything else) can knock him about but never cost life
 let life = LIFE_MAX, hurtT = 0, lifeFlash = 0, koT = 0, simT = 0;
 let lifeShown = LIFE_MAX; // trails behind life, so the bar shows the bit he just lost in red before it drains away
@@ -309,7 +309,7 @@ world.on('begin-contact', c => {
   const H = ham.ball ? HIT.ball : HIT.normal;
   if (sweep < 0.6) return; // a stopped or slow blade, or him landing on its back: no damage
   if (impact < H.speed) return; // a gentle bump or the blade pushing him along: no damage
-  const HIT_DMG = Math.round(Math.min(H.max, H.dmg + (impact - H.speed) * H.per)); // a harder hit costs more
+  const HIT_DMG = H.dmg;
   life = Math.max(0, life - HIT_DMG); hurtT = HIT_SAFE; lifeFlash = 1; blade.lastHit = simT;
   const p = ham.torso.getPosition(); pops.push({x: p.x, y: p.y, text: `-${HIT_DMG}`, col: '#ff6b5c', t: 1.3});
   shake = Math.min(1, shake + 0.4);
@@ -929,7 +929,7 @@ function draw() {
   const side = cx - cw;
   if (side > 230 && !touchMode) {
     ctx.fillStyle = '#e4efee'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = '700 14px Nunito, sans-serif';
-    ['A / D or arrows', '  face left or right (ground)', '  spin (air)', 'Space or W: jump', '  hold for higher', 'S or Shift: ball', 'R: reset', 'M: sound on or off', '', 'Points', '  front flip 10', '  back flip 15', '  (paid when he lands on his feet)', '  ball loop round the drum 20', '  (less for each loop in a row)', '  jump over a blade 5', '', 'Life', '  a blade hit costs 2 to 4', '  curled in a ball: harder hits only, costs 1 or 2', '  at zero: the level starts again'].forEach((t, i) => ctx.fillText(t, 18, 18 + i * 20));
+    ['A / D or arrows', '  face left or right (ground)', '  spin (air)', 'Space or W: jump', '  hold for higher', 'S or Shift: ball', 'R: reset', 'M: sound on or off', '', 'Points', '  front flip 10', '  back flip 15', '  (paid when he lands on his feet)', '  ball loop round the drum 20', '  (less for each loop in a row)', '  jump over a blade 5', '', 'Life', '  a blade hit costs 10', '  curled in a ball: harder hits only, costs 5', '  at zero: the level starts again'].forEach((t, i) => ctx.fillText(t, 18, 18 + i * 20));
   }
 
   ctx.save(); ctx.translate(sx, sy);
